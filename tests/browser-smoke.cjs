@@ -20,7 +20,9 @@ async function verify(browser) {
     if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`);
   });
   page.on('requestfailed', (request) => {
-    if (!request.redirectedTo()) errors.push(`${request.failure()?.errorText} ${request.url()}`);
+    const error = request.failure()?.errorText;
+    const replacedImage = request.resourceType() === 'image' && /^(?:cancelled|net::ERR_ABORTED|NS_BINDING_ABORTED)$/i.test(error ?? '');
+    if (!request.redirectedTo() && !replacedImage) errors.push(`${error} ${request.url()}`);
   });
   page.on('request', (request) => {
     if (request.method() !== 'GET') submissions.push(request.url());
@@ -33,6 +35,11 @@ async function verify(browser) {
 
   await load();
   await page.keyboard.press('Tab');
+  if (engine === 'webkit' && await page.evaluate(() => document.activeElement.getAttribute('href')) !== '#main-content') {
+    // On macOS, WebKit may reserve unmodified Tab for form controls.
+    await load();
+    await page.keyboard.press('Alt+Tab');
+  }
   assert.equal(await page.locator(':focus').getAttribute('href'), '#main-content');
   await page.keyboard.press('Enter');
   assert.equal(await page.locator(':focus').getAttribute('id'), 'main-content');
@@ -40,7 +47,7 @@ async function verify(browser) {
 
   const loadedFonts = await page.evaluate(async () => {
     await document.fonts.ready;
-    return [...document.fonts].map(({ family, status }) => [family, status]);
+    return [...document.fonts].map(({ family, status }) => [family.replace(/^['"]|['"]$/g, ''), status]);
   });
   assert.deepEqual(loadedFonts, [['Neutral Face', 'loaded'], ['Inter', 'loaded']]);
 
@@ -63,11 +70,9 @@ async function verify(browser) {
 
   for (const picture of await page.locator('.founder > img, .project img').all()) {
     await picture.scrollIntoViewIfNeeded();
-    const loaded = await picture.evaluate(async (element) => {
-      await element.decode();
-      return element.naturalWidth > 0;
-    });
-    assert.ok(loaded);
+    const image = await picture.elementHandle();
+    await page.waitForFunction((element) => element.complete && element.naturalWidth > 0, image);
+    await picture.evaluate((element) => element.decode());
   }
 
   for (const selector of ['.hero', '.services', '.about']) {
@@ -113,6 +118,11 @@ async function verify(browser) {
     await page.setViewportSize({ width, height: width >= 768 ? 900 : 844 });
     await load();
     await page.evaluate(() => document.fonts.ready);
+    const heroLoaded = await page.locator('.hero img').evaluateAll(async (images) => {
+      await Promise.all(images.map((image) => image.decode()));
+      return images.every((image) => image.naturalWidth > 0);
+    });
+    assert.ok(heroLoaded, `hero assets did not load at ${width}px`);
     await page.locator('#all').click();
 
     const result = await page.evaluate(() => ({
