@@ -1,0 +1,9 @@
+.DS_Store
+/.qa/
+/dist/
+/node_modules/
+/skarb-local*.html
+/.env
+/.env.*
+*.otf
+*.log
