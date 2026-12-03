@@ -144,10 +144,14 @@ async function verify(browser) {
   await load();
   await page.mouse.move(600, 350);
   for (const id of ids) {
-    await page.locator('#' + id).evaluate((section) => {
+    await page.locator('#' + id).evaluate(async (section) => {
       window.scrollTo({ top: section.offsetTop - 240, behavior: 'instant' });
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     });
-    await page.mouse.wheel(0, 130);
+    for (let turn = 0; turn < 3 && await expanded(id) === 'false'; turn++) {
+      await page.mouse.wheel(0, 85);
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    }
     await page.waitForFunction((id) => document.querySelector(`#${id} button`).getAttribute('aria-expanded') === 'true', id);
   }
 
