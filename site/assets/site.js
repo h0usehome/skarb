@@ -5,9 +5,8 @@ const folders = [...folderGroup.querySelectorAll('.folder')].map((section) => ({
   section,
   heading: section.querySelector('.folder-heading'),
   button: section.querySelector('button'),
-  action: section.querySelector('.folder-action'),
+  action: section.querySelector('.folder-action span'),
   content: section.querySelector('.reveal'),
-  skipped: false,
 }));
 
 const appearanceObserver = 'IntersectionObserver' in window && !reducedMotion.matches
@@ -21,9 +20,6 @@ const appearanceObserver = 'IntersectionObserver' in window && !reducedMotion.ma
     }, { threshold: .15 })
   : null;
 
-let lastScroll = window.scrollY;
-let scrollIntentUntil = 0;
-let nextAutoOpen = 0;
 let closeFrame = 0;
 
 function isOpen(folder) {
@@ -37,7 +33,7 @@ function setOpen(folder, open) {
 
   folder.section.classList.toggle('is-open', open);
   folder.button.setAttribute('aria-expanded', String(open));
-  folder.action.replaceChildren(open ? 'свернуть ' : 'открыть ', arrow(open));
+  folder.action.textContent = open ? 'Свернуть' : 'Открыть';
   folder.content.inert = !open;
 
   if (open) {
@@ -49,21 +45,14 @@ function setOpen(folder, open) {
   }
 }
 
-function arrow(open) {
-  const symbol = document.createElement('span');
-  symbol.textContent = open ? '↗' : '↘';
-  return symbol;
-}
-
 function updateAll() {
   const label = folders.every(isOpen) ? 'Свернуть все папки' : 'Раскрыть все папки';
   allButton.setAttribute('aria-label', label);
   allButton.title = label;
 }
 
-function userCanScroll() {
+function stopKeepingTabInView() {
   cancelAnimationFrame(closeFrame);
-  scrollIntentUntil = performance.now() + 1400;
 }
 
 function keepClosingTabInView(folder) {
@@ -84,14 +73,12 @@ function keepClosingTabInView(folder) {
 }
 
 function toggleFolder(folder) {
-  cancelAnimationFrame(closeFrame);
-  scrollIntentUntil = 0;
+  stopKeepingTabInView();
 
   const open = !isOpen(folder);
   const wasPinned = folder.section.getBoundingClientRect().top < -1
     && Math.abs(folder.heading.getBoundingClientRect().top) < 2;
 
-  folder.skipped = !open;
   setOpen(folder, open);
   updateAll();
   if (!open && wasPinned) keepClosingTabInView(folder);
@@ -107,12 +94,10 @@ for (const folder of folders) {
 
 allButton.hidden = false;
 allButton.addEventListener('click', () => {
-  cancelAnimationFrame(closeFrame);
-  scrollIntentUntil = 0;
+  stopKeepingTabInView();
 
   const open = !folders.every(isOpen);
   for (const folder of folders) {
-    folder.skipped = !open;
     setOpen(folder, open);
   }
 
@@ -131,62 +116,16 @@ for (const link of document.querySelectorAll('a[href^="#"]')) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 
     event.preventDefault();
-    cancelAnimationFrame(closeFrame);
-    scrollIntentUntil = 0;
+    stopKeepingTabInView();
     if (location.hash !== link.hash) history.pushState(null, '', link.hash);
     target.focus({ preventScroll: true });
     target.scrollIntoView({ block: 'start' });
   });
 }
 
-function openLinkedFolder() {
-  const selected = folders.find(({ section }) => location.hash === '#' + section.id);
-  if (!selected) return;
-
-  selected.skipped = false;
-  setOpen(selected, true);
-  updateAll();
+for (const event of ['wheel', 'touchmove', 'pointerdown', 'keydown']) {
+  window.addEventListener(event, stopKeepingTabInView, { passive: true });
 }
-
-openLinkedFolder();
-window.addEventListener('hashchange', openLinkedFolder);
-
-window.addEventListener('wheel', userCanScroll, { passive: true });
-window.addEventListener('touchmove', userCanScroll, { passive: true });
-window.addEventListener('pointerdown', (event) => {
-  if (event.target === document.documentElement) userCanScroll();
-}, { passive: true });
-window.addEventListener('keydown', (event) => {
-  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
-  if (!['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', ' ', 'End', 'Home'].includes(event.key)) return;
-  if (event.target.closest('input, textarea, select, [contenteditable]')) return;
-  if (event.key === ' ' && event.target.closest('button, a')) return;
-
-  userCanScroll();
-});
-
-window.addEventListener('scroll', () => {
-  const currentScroll = window.scrollY;
-  const scrollingDown = currentScroll > lastScroll;
-  const now = performance.now();
-  lastScroll = currentScroll;
-
-  if (!scrollingDown || now > scrollIntentUntil || now < nextAutoOpen) return;
-
-  const threshold = Math.min(180, innerHeight * .24);
-  const next = folders.find((folder) => {
-    if (folder.skipped || isOpen(folder)) return false;
-
-    const bounds = folder.section.getBoundingClientRect();
-    return bounds.top < threshold && bounds.bottom > 0;
-  });
-
-  if (next) {
-    setOpen(next, true);
-    updateAll();
-    nextAutoOpen = now + (reducedMotion.matches ? 0 : 460);
-  }
-}, { passive: true });
 
 for (const stat of document.querySelectorAll('.stat')) {
   appearanceObserver?.observe(stat);

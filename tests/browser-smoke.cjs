@@ -112,7 +112,11 @@ async function verify(browser) {
   await page.waitForFunction(() => Math.abs(document.querySelector('#contacts').getBoundingClientRect().top) < 4);
   assert.equal(await page.locator('#form-status').textContent(), '');
   await page.goto(new URL('#projects', address).href);
+  assert.equal(await expanded('projects'), 'false');
+  await tab('projects').click();
   assert.equal(await expanded('projects'), 'true');
+  await page.reload();
+  assert.equal(await expanded('projects'), 'false');
 
   for (const width of sizes) {
     await page.setViewportSize({ width, height: width >= 768 ? 900 : 844 });
@@ -125,41 +129,62 @@ async function verify(browser) {
     assert.ok(heroLoaded, `hero assets did not load at ${width}px`);
     await page.locator('#all').click();
 
-    const result = await page.evaluate(() => ({
-      actual: document.documentElement.scrollWidth,
-      cards: document.querySelectorAll('.project').length,
-      minTargets: Math.min(...[...document.querySelectorAll('.folder-head:not([hidden]), .cta, #all')].map((item) => item.getBoundingClientRect().height)),
-      headings: [...document.querySelectorAll('h1, h2:not(.visually-hidden), h3')].every((item) => item.scrollWidth <= item.clientWidth + 1),
-      assetLinks: [...document.querySelectorAll('a[href^="#"]')].every((item) => document.getElementById(item.hash.slice(1))),
-    }));
+    const result = await page.evaluate(() => {
+      const copy = document.querySelector('.hero-copy').getBoundingClientRect();
+      const art = [...document.querySelectorAll('.hero-art')].map((item) => item.getBoundingClientRect());
+      const folderLabels = [...document.querySelectorAll('button.folder-head .tab')];
+      return {
+        actual: document.documentElement.scrollWidth,
+        cards: document.querySelectorAll('.project').length,
+        minTargets: Math.min(...[...document.querySelectorAll('.folder-head:not([hidden]), .cta, #all')].map((item) => item.getBoundingClientRect().height)),
+        headings: [...document.querySelectorAll('h1, h2:not(.visually-hidden), h3')].every((item) => item.scrollWidth <= item.clientWidth + 1),
+        assetLinks: [...document.querySelectorAll('a[href^="#"]')].every((item) => document.getElementById(item.hash.slice(1))),
+        folderLabelsFit: folderLabels.every((label) => {
+          const text = label.getBoundingClientRect();
+          const button = label.parentElement.getBoundingClientRect();
+          return text.top - button.top >= 14 && button.bottom - text.bottom >= 8;
+        }),
+        copyIsClear: art.every((area) => area.right <= copy.left + 1 || area.left >= copy.right - 1
+          || area.bottom <= copy.top + 1 || area.top >= copy.bottom - 1),
+      };
+    });
 
     assert.equal(result.actual, width, `horizontal overflow at ${width}px`);
     assert.equal(result.cards, 5);
     assert.ok(result.minTargets >= 44, `small touch target at ${width}px`);
     assert.ok(result.headings, `heading overflow at ${width}px`);
     assert.ok(result.assetLinks, 'internal link target missing');
+    assert.ok(result.folderLabelsFit, `folder label is too close to the edge at ${width}px`);
+    assert.ok(result.copyIsClear, `art overlaps the hero copy at ${width}px`);
   }
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await load();
   await page.mouse.move(600, 350);
   for (const id of ids) {
-    await page.locator('#' + id).evaluate(async (section) => {
-      window.scrollTo({ top: section.offsetTop - 240, behavior: 'instant' });
+    const start = await page.locator('#' + id).evaluate((section) => section.offsetTop - 240);
+    await page.evaluate(async (top) => {
+      window.scrollTo({ top, behavior: 'instant' });
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    });
-    for (let turn = 0; turn < 3 && await expanded(id) === 'false'; turn++) {
+    }, start);
+    await page.waitForFunction((top) => Math.abs(scrollY - top) < 3, start);
+    for (let turn = 0; turn < 3 && await page.evaluate(() => scrollY) < start + 65; turn++) {
       await page.mouse.wheel(0, 85);
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     }
-    await page.waitForFunction((id) => document.querySelector(`#${id} button`).getAttribute('aria-expanded') === 'true', id);
+    await page.waitForFunction((top) => scrollY >= top + 65, start);
+    assert.deepEqual(await Promise.all(ids.map(expanded)), ['false', 'false', 'false']);
   }
 
-  await tab('projects').click();
-  assert.equal(await expanded('projects'), 'false');
-  await page.mouse.wheel(0, 45);
-  await page.waitForTimeout(550);
-  assert.equal(await expanded('projects'), 'false');
+  for (const id of ids) {
+    const action = tab(id).locator('.folder-action');
+    await tab(id).locator('.tab').click();
+    assert.equal(await expanded(id), 'true');
+    assert.equal(await action.textContent(), 'Свернуть');
+    await action.click();
+    assert.equal(await expanded(id), 'false');
+    assert.equal(await action.textContent(), 'Открыть');
+  }
 
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await load();
